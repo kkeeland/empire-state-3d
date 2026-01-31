@@ -1,0 +1,827 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Empire State Building — 3D Viewer</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #0a0a0f; touch-action: none; }
+  canvas { display: block; }
+  #loader {
+    position: fixed; inset: 0; z-index: 100;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: #0a0a0f; color: #c9a84c; font-family: 'Georgia', serif;
+    transition: opacity 0.8s ease;
+  }
+  #loader.hidden { opacity: 0; pointer-events: none; }
+  #loader h1 { font-size: 1.4rem; letter-spacing: 0.15em; text-transform: uppercase; margin-bottom: 1.2rem; }
+  .spinner {
+    width: 40px; height: 40px; border: 3px solid #222;
+    border-top-color: #c9a84c; border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #info {
+    position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+    color: #665a3e; font-family: 'Georgia', serif; font-size: 0.7rem;
+    letter-spacing: 0.1em; text-transform: uppercase; pointer-events: none;
+    opacity: 0.6; transition: opacity 0.5s;
+  }
+  #xray-btn {
+    position: fixed; bottom: 48px; left: 50%; transform: translateX(-50%);
+    z-index: 50; border: none; cursor: pointer;
+    font-family: 'Georgia', serif; font-size: 0.85rem; letter-spacing: 0.12em;
+    text-transform: uppercase; padding: 12px 28px; border-radius: 30px;
+    background: rgba(30, 30, 50, 0.85); color: #8cf; 
+    border: 1px solid rgba(100, 180, 255, 0.3);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    transition: all 0.4s ease; touch-action: manipulation;
+    box-shadow: 0 0 20px rgba(80, 160, 255, 0.15);
+  }
+  #xray-btn:hover { background: rgba(40, 50, 80, 0.9); box-shadow: 0 0 30px rgba(80, 160, 255, 0.3); }
+  #xray-btn.active {
+    background: rgba(20, 60, 120, 0.9); color: #4ef; 
+    border-color: rgba(60, 220, 255, 0.6);
+    box-shadow: 0 0 35px rgba(60, 220, 255, 0.4), inset 0 0 15px rgba(60, 220, 255, 0.1);
+  }
+  #xray-btn:active { transform: translateX(-50%) scale(0.96); }
+</style>
+</head>
+<body>
+<div id="loader"><h1>Empire State Building</h1><div class="spinner"></div></div>
+<div id="info">Drag to orbit · Scroll / Pinch to zoom</div>
+<button id="xray-btn">🔍 X-RAY</button>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.164.1/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.164.1/examples/jsm/"
+  }
+}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// ── Scene setup ──────────────────────────────────────────
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0a0a0f);
+scene.fog = new THREE.FogExp2(0x0a0a0f, 0.0008);
+
+const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 2000);
+camera.position.set(120, 180, 200);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
+document.body.appendChild(renderer.domElement);
+
+// ── Lighting ─────────────────────────────────────────────
+const ambient = new THREE.AmbientLight(0x8090b0, 0.5);
+scene.add(ambient);
+
+const dirLight = new THREE.DirectionalLight(0xffeedd, 1.8);
+dirLight.position.set(80, 200, 100);
+dirLight.castShadow = true;
+dirLight.shadow.mapSize.set(2048, 2048);
+dirLight.shadow.camera.left = -150;
+dirLight.shadow.camera.right = 150;
+dirLight.shadow.camera.top = 250;
+dirLight.shadow.camera.bottom = -50;
+dirLight.shadow.camera.far = 500;
+dirLight.shadow.bias = -0.001;
+scene.add(dirLight);
+
+const fillLight = new THREE.DirectionalLight(0x4466aa, 0.4);
+fillLight.position.set(-60, 80, -80);
+scene.add(fillLight);
+
+const rimLight = new THREE.DirectionalLight(0xc9a84c, 0.3);
+rimLight.position.set(-40, 100, 60);
+scene.add(rimLight);
+
+// ── Materials ────────────────────────────────────────────
+const stoneMat = new THREE.MeshStandardMaterial({
+  color: 0xc8b896, roughness: 0.75, metalness: 0.05
+});
+const stoneAccent = new THREE.MeshStandardMaterial({
+  color: 0xb0a07a, roughness: 0.65, metalness: 0.08
+});
+const artDecoMetal = new THREE.MeshStandardMaterial({
+  color: 0xc9a84c, roughness: 0.3, metalness: 0.8
+});
+const windowMat = new THREE.MeshStandardMaterial({
+  color: 0x1a2540, roughness: 0.1, metalness: 0.9, emissive: 0x0a1525, emissiveIntensity: 0.3
+});
+const spireMat = new THREE.MeshStandardMaterial({
+  color: 0xd0d0d0, roughness: 0.2, metalness: 0.95
+});
+const groundMat = new THREE.MeshStandardMaterial({
+  color: 0x1a1a22, roughness: 0.9, metalness: 0.0
+});
+
+// ── Track all exterior materials for x-ray transition ────
+const exteriorMaterials = [];
+const originalMaterialProps = new Map();
+
+function trackMaterial(mat) {
+  if (!exteriorMaterials.includes(mat)) {
+    exteriorMaterials.push(mat);
+    originalMaterialProps.set(mat, {
+      color: mat.color.clone(),
+      opacity: mat.opacity,
+      transparent: mat.transparent,
+      wireframe: mat.wireframe,
+      emissive: mat.emissive ? mat.emissive.clone() : null,
+      emissiveIntensity: mat.emissiveIntensity,
+      metalness: mat.metalness,
+      roughness: mat.roughness,
+      depthWrite: mat.depthWrite,
+      side: mat.side
+    });
+  }
+}
+[stoneMat, stoneAccent, artDecoMetal, windowMat, spireMat].forEach(trackMaterial);
+
+// ── Helper: extruded section with windows ────────────────
+function createTier(w, d, h, y, addWindows = true) {
+  const group = new THREE.Group();
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), stoneMat);
+  body.position.y = y + h / 2;
+  body.castShadow = true;
+  body.receiveShadow = true;
+  group.add(body);
+
+  if (!addWindows) return group;
+
+  const windowRows = Math.max(1, Math.floor(h / 6));
+  const windowCols = Math.max(2, Math.floor(w / 5));
+  const colsZ = Math.max(2, Math.floor(d / 5));
+
+  for (let row = 0; row < windowRows; row++) {
+    const ry = y + 3 + row * (h / windowRows);
+    for (let col = 0; col < windowCols; col++) {
+      const rx = -w / 2 + 3 + col * ((w - 6) / Math.max(1, windowCols - 1));
+      const wf = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 3.5), windowMat);
+      wf.position.set(rx, ry, d / 2 + 0.05);
+      group.add(wf);
+      const wb = wf.clone();
+      wb.position.z = -d / 2 - 0.05;
+      wb.rotation.y = Math.PI;
+      group.add(wb);
+    }
+    for (let col = 0; col < colsZ; col++) {
+      const rz = -d / 2 + 3 + col * ((d - 6) / Math.max(1, colsZ - 1));
+      const wl = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 3.5), windowMat);
+      wl.position.set(-w / 2 - 0.05, ry, rz);
+      wl.rotation.y = -Math.PI / 2;
+      group.add(wl);
+      const wr = wl.clone();
+      wr.position.x = w / 2 + 0.05;
+      wr.rotation.y = Math.PI / 2;
+      group.add(wr);
+    }
+  }
+
+  return group;
+}
+
+// ── Art Deco trim helper ─────────────────────────────────
+function addTrim(group, w, d, y, thickness = 0.8) {
+  const trimGeo = new THREE.BoxGeometry(w + 1.5, thickness, d + 1.5);
+  const trim = new THREE.Mesh(trimGeo, artDecoMetal);
+  trim.position.y = y;
+  trim.castShadow = true;
+  group.add(trim);
+}
+
+// ── Build the Empire State Building ──────────────────────
+const building = new THREE.Group();
+
+const base = createTier(70, 50, 25, 0);
+building.add(base);
+addTrim(building, 70, 50, 25);
+
+const canopy = new THREE.Mesh(new THREE.BoxGeometry(20, 1.5, 6), artDecoMetal);
+canopy.position.set(0, 10, 28);
+canopy.castShadow = true;
+building.add(canopy);
+
+const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(14, 18, 1), artDecoMetal);
+doorFrame.position.set(0, 9, 25.5);
+building.add(doorFrame);
+const doorGlass = new THREE.Mesh(new THREE.BoxGeometry(10, 15, 0.5), windowMat);
+doorGlass.position.set(0, 8, 26);
+building.add(doorGlass);
+
+const tier1 = createTier(62, 44, 55, 25);
+building.add(tier1);
+addTrim(building, 62, 44, 80);
+
+const tier2 = createTier(48, 36, 130, 80);
+building.add(tier2);
+addTrim(building, 48, 36, 210);
+
+const tier3 = createTier(36, 28, 30, 210);
+building.add(tier3);
+addTrim(building, 36, 28, 240);
+
+const tier4 = createTier(26, 22, 20, 240);
+building.add(tier4);
+addTrim(building, 26, 22, 260);
+
+const obs = createTier(20, 18, 12, 260, false);
+building.add(obs);
+addTrim(building, 20, 18, 272);
+
+const railGeo = new THREE.BoxGeometry(22, 1, 20);
+const rail = new THREE.Mesh(railGeo, artDecoMetal);
+rail.position.y = 273;
+building.add(rail);
+
+const crown = createTier(14, 14, 25, 272, false);
+building.add(crown);
+
+for (let i = 0; i < 4; i++) {
+  const angle = (i / 4) * Math.PI * 2;
+  const fin = new THREE.Mesh(new THREE.BoxGeometry(1, 30, 8), artDecoMetal);
+  fin.position.set(Math.cos(angle) * 8, 287, Math.sin(angle) * 8);
+  fin.rotation.y = angle;
+  building.add(fin);
+}
+
+const top102 = createTier(8, 8, 15, 297, false);
+building.add(top102);
+addTrim(building, 8, 8, 312);
+
+// ── Spire / Antenna ──────────────────────────────────────
+const spireBase = new THREE.Mesh(new THREE.CylinderGeometry(3, 4.5, 15, 16), spireMat);
+spireBase.position.y = 319;
+spireBase.castShadow = true;
+building.add(spireBase);
+
+const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 2, 50, 12), spireMat);
+antenna.position.y = 351;
+antenna.castShadow = true;
+building.add(antenna);
+
+const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.8, 15, 8), spireMat);
+tip.position.y = 383;
+building.add(tip);
+
+const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 10, 6), spireMat);
+rod.position.y = 395;
+building.add(rod);
+
+for (let i = 0; i < 3; i++) {
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(2.5 - i * 0.5, 0.3, 8, 24), artDecoMetal);
+  ring.position.y = 330 + i * 8;
+  ring.rotation.x = Math.PI / 2;
+  building.add(ring);
+}
+
+for (let face = 0; face < 4; face++) {
+  for (let i = -2; i <= 2; i++) {
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.6, 130, 0.6), artDecoMetal);
+    const offset = i * 6;
+    if (face === 0) stripe.position.set(offset, 145, 18.2);
+    else if (face === 1) stripe.position.set(offset, 145, -18.2);
+    else if (face === 2) stripe.position.set(24.2, 145, offset);
+    else stripe.position.set(-24.2, 145, offset);
+    building.add(stripe);
+  }
+}
+
+for (let corner = 0; corner < 4; corner++) {
+  const cx = (corner < 2 ? 1 : -1) * 24;
+  const cz = (corner % 2 === 0 ? 1 : -1) * 19;
+  const eagle = new THREE.Mesh(new THREE.ConeGeometry(2.5, 5, 4), artDecoMetal);
+  eagle.position.set(cx, 212, cz);
+  eagle.rotation.y = Math.PI / 4;
+  building.add(eagle);
+}
+
+building.position.y = 0;
+scene.add(building);
+
+// ── Ground plane ─────────────────────────────────────────
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(800, 800), groundMat);
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = -0.5;
+ground.receiveShadow = true;
+scene.add(ground);
+
+const grid = new THREE.GridHelper(400, 40, 0x222233, 0x151520);
+grid.position.y = 0;
+scene.add(grid);
+
+const cityBlocks = [];
+for (let i = 0; i < 8; i++) {
+  const bw = 20 + Math.random() * 30;
+  const bd = 20 + Math.random() * 30;
+  const bh = 5 + Math.random() * 25;
+  const blockMat = new THREE.MeshStandardMaterial({ color: 0x12121a, roughness: 0.9 });
+  trackMaterial(blockMat);
+  const block = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), blockMat);
+  const dist = 100 + Math.random() * 100;
+  const a = Math.random() * Math.PI * 2;
+  block.position.set(Math.cos(a) * dist, bh / 2, Math.sin(a) * dist);
+  block.receiveShadow = true;
+  scene.add(block);
+  cityBlocks.push(block);
+}
+
+// ══════════════════════════════════════════════════════════
+// ── X-RAY INTERIOR STRUCTURE ─────────────────────────────
+// ══════════════════════════════════════════════════════════
+
+const interiorGroup = new THREE.Group();
+interiorGroup.visible = false;
+building.add(interiorGroup);
+
+// ── X-Ray Materials ──────────────────────────────────────
+const steelFrameMat = new THREE.MeshBasicMaterial({
+  color: 0x00ddff, transparent: true, opacity: 0.9,
+  depthWrite: false
+});
+const floorPlateMat = new THREE.MeshBasicMaterial({
+  color: 0x2288aa, transparent: true, opacity: 0.35,
+  side: THREE.DoubleSide, depthWrite: false
+});
+const elevatorMat = new THREE.MeshBasicMaterial({
+  color: 0xffaa22, transparent: true, opacity: 0.6,
+  depthWrite: false
+});
+const coreMat = new THREE.MeshBasicMaterial({
+  color: 0xddeeff, transparent: true, opacity: 0.25,
+  depthWrite: false
+});
+const stairwellMat = new THREE.MeshBasicMaterial({
+  color: 0x44ff88, transparent: true, opacity: 0.5,
+  depthWrite: false
+});
+
+// Collect pulsing materials
+const pulsingMaterials = [steelFrameMat, elevatorMat, stairwellMat];
+
+// ── Tier definitions for interior generation ─────────────
+const tierDefs = [
+  { w: 70, d: 50, h: 25, y: 0 },     // base
+  { w: 62, d: 44, h: 55, y: 25 },     // tier1
+  { w: 48, d: 36, h: 130, y: 80 },    // tier2 (main tower)
+  { w: 36, d: 28, h: 30, y: 210 },    // tier3
+  { w: 26, d: 22, h: 20, y: 240 },    // tier4
+  { w: 20, d: 18, h: 12, y: 260 },    // observatory
+  { w: 14, d: 14, h: 25, y: 272 },    // crown
+  { w: 8,  d: 8,  h: 15, y: 297 },    // top 102
+];
+
+// ── Steel Frame Skeleton ─────────────────────────────────
+function createSteelFrame(tw, td, th, ty) {
+  const fg = new THREE.Group();
+  const inset = 3;
+  const colW = tw - inset * 2;
+  const colD = td - inset * 2;
+  
+  // Vertical columns at corners and midpoints
+  const colPositions = [];
+  for (let xi = 0; xi <= 1; xi++) {
+    for (let zi = 0; zi <= 1; zi++) {
+      colPositions.push([
+        -colW/2 + xi * colW,
+        -colD/2 + zi * colD
+      ]);
+    }
+  }
+  // Midpoints
+  colPositions.push([0, -colD/2], [0, colD/2]);
+  colPositions.push([-colW/2, 0], [colW/2, 0]);
+
+  const colGeo = new THREE.CylinderGeometry(0.35, 0.35, th, 4);
+  colPositions.forEach(([x, z]) => {
+    const col = new THREE.Mesh(colGeo, steelFrameMat);
+    col.position.set(x, ty + th/2, z);
+    fg.add(col);
+  });
+
+  // Horizontal cross-beams every ~12 units
+  const beamSpacing = Math.max(8, Math.min(15, th / 5));
+  const numBeams = Math.floor(th / beamSpacing);
+  for (let i = 1; i <= numBeams; i++) {
+    const by = ty + i * beamSpacing;
+    // X-direction beams
+    const beamX = new THREE.Mesh(
+      new THREE.BoxGeometry(colW, 0.25, 0.25), steelFrameMat
+    );
+    beamX.position.set(0, by, -colD/2);
+    fg.add(beamX);
+    const beamX2 = beamX.clone();
+    beamX2.position.z = colD/2;
+    fg.add(beamX2);
+    const beamX3 = beamX.clone();
+    beamX3.position.z = 0;
+    fg.add(beamX3);
+    
+    // Z-direction beams  
+    const beamZ = new THREE.Mesh(
+      new THREE.BoxGeometry(0.25, 0.25, colD), steelFrameMat
+    );
+    beamZ.position.set(-colW/2, by, 0);
+    fg.add(beamZ);
+    const beamZ2 = beamZ.clone();
+    beamZ2.position.x = colW/2;
+    fg.add(beamZ2);
+    const beamZ3 = beamZ.clone();
+    beamZ3.position.x = 0;
+    fg.add(beamZ3);
+
+    // Diagonal bracing on 2 faces (X-braces)
+    if (i % 2 === 0 && th > 20) {
+      const diagLen = Math.sqrt(colW * colW + beamSpacing * beamSpacing);
+      const diagAngle = Math.atan2(beamSpacing, colW);
+      const diag = new THREE.Mesh(
+        new THREE.BoxGeometry(diagLen, 0.15, 0.15), steelFrameMat
+      );
+      diag.position.set(0, by - beamSpacing/2, colD/2);
+      diag.rotation.z = diagAngle;
+      fg.add(diag);
+      const diag2 = diag.clone();
+      diag2.rotation.z = -diagAngle;
+      fg.add(diag2);
+    }
+  }
+
+  return fg;
+}
+
+tierDefs.forEach(t => {
+  interiorGroup.add(createSteelFrame(t.w, t.d, t.h, t.y));
+});
+
+// ── Floor Plates ─────────────────────────────────────────
+function createFloorPlates(tw, td, th, ty) {
+  const fg = new THREE.Group();
+  // Roughly 1 floor plate per 4 units of height (representative)
+  const spacing = Math.max(4, th / Math.min(20, Math.max(3, Math.floor(th / 4))));
+  const numFloors = Math.floor(th / spacing);
+  
+  for (let i = 1; i <= numFloors; i++) {
+    const fy = ty + i * spacing;
+    const plate = new THREE.Mesh(
+      new THREE.PlaneGeometry(tw - 4, td - 4),
+      floorPlateMat
+    );
+    plate.rotation.x = -Math.PI / 2;
+    plate.position.y = fy;
+    fg.add(plate);
+    
+    // Floor edge lines for definition
+    const edgeGeo = new THREE.EdgesGeometry(new THREE.PlaneGeometry(tw - 4, td - 4));
+    const edgeLine = new THREE.LineSegments(edgeGeo, new THREE.LineBasicMaterial({
+      color: 0x2299bb, transparent: true, opacity: 0.4
+    }));
+    edgeLine.rotation.x = -Math.PI / 2;
+    edgeLine.position.y = fy;
+    fg.add(edgeLine);
+  }
+  return fg;
+}
+
+tierDefs.forEach(t => {
+  interiorGroup.add(createFloorPlates(t.w, t.d, t.h, t.y));
+});
+
+// ── Central Core ─────────────────────────────────────────
+function createCore(tw, td, th, ty) {
+  const coreW = tw * 0.22;
+  const coreD = td * 0.22;
+  const coreGeo = new THREE.BoxGeometry(coreW, th, coreD);
+  const core = new THREE.Mesh(coreGeo, coreMat);
+  core.position.set(0, ty + th/2, 0);
+  
+  // Core edge wireframe
+  const edgeGeo = new THREE.EdgesGeometry(coreGeo);
+  const edgeLine = new THREE.LineSegments(edgeGeo, new THREE.LineBasicMaterial({
+    color: 0x88bbdd, transparent: true, opacity: 0.5
+  }));
+  edgeLine.position.copy(core.position);
+  
+  const g = new THREE.Group();
+  g.add(core);
+  g.add(edgeLine);
+  return g;
+}
+
+tierDefs.forEach(t => {
+  if (t.h >= 10) interiorGroup.add(createCore(t.w, t.d, t.h, t.y));
+});
+
+// ── Elevator Shafts ──────────────────────────────────────
+function createElevatorShafts(tw, td, th, ty) {
+  const fg = new THREE.Group();
+  const shaftW = Math.max(1, tw * 0.04);
+  const shaftD = Math.max(1, td * 0.04);
+  const coreW = tw * 0.22;
+  const coreD = td * 0.22;
+  
+  // 6 elevator shafts arranged in the core
+  const shaftPositions = [
+    [-coreW * 0.3, -coreD * 0.15],
+    [-coreW * 0.3,  coreD * 0.15],
+    [0,            -coreD * 0.15],
+    [0,             coreD * 0.15],
+    [ coreW * 0.3, -coreD * 0.15],
+    [ coreW * 0.3,  coreD * 0.15],
+  ];
+  
+  shaftPositions.forEach(([x, z]) => {
+    const shaftGeo = new THREE.BoxGeometry(shaftW, th, shaftD);
+    const shaft = new THREE.Mesh(shaftGeo, elevatorMat);
+    shaft.position.set(x, ty + th/2, z);
+    fg.add(shaft);
+    
+    // Shaft wireframe edges
+    const edgeGeo = new THREE.EdgesGeometry(shaftGeo);
+    const edge = new THREE.LineSegments(edgeGeo, new THREE.LineBasicMaterial({
+      color: 0xffcc44, transparent: true, opacity: 0.7
+    }));
+    edge.position.copy(shaft.position);
+    fg.add(edge);
+  });
+  
+  // Elevator car indicators (small bright boxes at random heights)
+  for (let i = 0; i < 3; i++) {
+    const idx = Math.floor(Math.random() * shaftPositions.length);
+    const [sx, sz] = shaftPositions[idx];
+    const car = new THREE.Mesh(
+      new THREE.BoxGeometry(shaftW * 0.8, 2, shaftD * 0.8),
+      new THREE.MeshBasicMaterial({ color: 0xffdd55, transparent: true, opacity: 0.9 })
+    );
+    car.position.set(sx, ty + Math.random() * th, sz);
+    fg.add(car);
+  }
+  
+  return fg;
+}
+
+tierDefs.forEach(t => {
+  if (t.h >= 10) interiorGroup.add(createElevatorShafts(t.w, t.d, t.h, t.y));
+});
+
+// ── Stairwells ───────────────────────────────────────────
+function createStairwells(tw, td, th, ty) {
+  const fg = new THREE.Group();
+  const coreW = tw * 0.22;
+  const stW = Math.max(0.8, tw * 0.03);
+  const stD = Math.max(0.8, td * 0.06);
+  
+  // 2 stairwells flanking the core
+  const positions = [
+    [-coreW * 0.5 - stW * 1.5, 0],
+    [ coreW * 0.5 + stW * 1.5, 0],
+  ];
+  
+  positions.forEach(([x, z]) => {
+    const stGeo = new THREE.BoxGeometry(stW, th, stD);
+    const stair = new THREE.Mesh(stGeo, stairwellMat);
+    stair.position.set(x, ty + th/2, z);
+    fg.add(stair);
+    
+    const edgeGeo = new THREE.EdgesGeometry(stGeo);
+    const edge = new THREE.LineSegments(edgeGeo, new THREE.LineBasicMaterial({
+      color: 0x44ff88, transparent: true, opacity: 0.5
+    }));
+    edge.position.copy(stair.position);
+    fg.add(edge);
+  });
+  
+  return fg;
+}
+
+tierDefs.forEach(t => {
+  if (t.h >= 15) interiorGroup.add(createStairwells(t.w, t.d, t.h, t.y));
+});
+
+// ── Wireframe edges for exterior (shown in x-ray) ───────
+const exteriorEdges = new THREE.Group();
+exteriorEdges.visible = false;
+building.add(exteriorEdges);
+
+function addEdgesForGroup(sourceGroup) {
+  sourceGroup.traverse(child => {
+    if (child.isMesh && child.geometry) {
+      const edgeGeo = new THREE.EdgesGeometry(child.geometry, 15);
+      const edgeLine = new THREE.LineSegments(edgeGeo, new THREE.LineBasicMaterial({
+        color: 0x4488cc, transparent: true, opacity: 0.35
+      }));
+      edgeLine.position.copy(child.position);
+      edgeLine.rotation.copy(child.rotation);
+      edgeLine.scale.copy(child.scale);
+      
+      // Traverse up to get world-relative position within building
+      let parent = child.parent;
+      while (parent && parent !== building) {
+        edgeLine.position.add(parent.position);
+        parent = parent.parent;
+      }
+      
+      exteriorEdges.add(edgeLine);
+    }
+  });
+}
+
+// Add edges for main building children (not interior group)
+building.children.forEach(child => {
+  if (child !== interiorGroup && child !== exteriorEdges) {
+    if (child.isMesh) {
+      const edgeGeo = new THREE.EdgesGeometry(child.geometry, 15);
+      const edgeLine = new THREE.LineSegments(edgeGeo, new THREE.LineBasicMaterial({
+        color: 0x4488cc, transparent: true, opacity: 0.35
+      }));
+      edgeLine.position.copy(child.position);
+      edgeLine.rotation.copy(child.rotation);
+      edgeLine.scale.copy(child.scale);
+      exteriorEdges.add(edgeLine);
+    } else if (child.isGroup) {
+      addEdgesForGroup(child);
+    }
+  }
+});
+
+// ══════════════════════════════════════════════════════════
+// ── X-RAY TOGGLE LOGIC ──────────────────────────────────
+// ══════════════════════════════════════════════════════════
+
+let xrayMode = false;
+let xrayTransition = 0; // 0 = solid, 1 = full x-ray
+let xrayTarget = 0;
+const TRANSITION_SPEED = 0.035;
+
+const normalBg = new THREE.Color(0x0a0a0f);
+const xrayBg = new THREE.Color(0x020408);
+const normalFog = 0x0a0a0f;
+const xrayFog = 0x020408;
+
+// X-ray light (extra rim for holographic look)
+const xrayLight = new THREE.PointLight(0x00aaff, 0, 500);
+xrayLight.position.set(0, 200, 0);
+scene.add(xrayLight);
+
+const btn = document.getElementById('xray-btn');
+btn.addEventListener('click', () => {
+  xrayMode = !xrayMode;
+  xrayTarget = xrayMode ? 1 : 0;
+  btn.classList.toggle('active', xrayMode);
+  btn.textContent = xrayMode ? '🔍 SOLID' : '🔍 X-RAY';
+});
+
+function updateXrayTransition(dt) {
+  if (Math.abs(xrayTransition - xrayTarget) < 0.001) {
+    xrayTransition = xrayTarget;
+    return;
+  }
+  
+  xrayTransition += (xrayTarget - xrayTransition) * TRANSITION_SPEED * 60 * dt;
+  
+  const t = xrayTransition;
+  
+  // Background interpolation
+  scene.background.copy(normalBg).lerp(xrayBg, t);
+  scene.fog.color.copy(normalBg).lerp(xrayBg, t);
+  
+  // X-ray point light
+  xrayLight.intensity = t * 2.5;
+  
+  // Exterior materials transition
+  exteriorMaterials.forEach(mat => {
+    const orig = originalMaterialProps.get(mat);
+    if (!orig) return;
+    
+    mat.transparent = true;
+    mat.opacity = THREE.MathUtils.lerp(1.0, 0.08, t);
+    mat.wireframe = t > 0.5;
+    mat.depthWrite = t < 0.5;
+    
+    // Shift color toward blue-white hologram
+    mat.color.copy(orig.color).lerp(new THREE.Color(0x3366aa), t * 0.7);
+    
+    if (mat.emissive) {
+      mat.emissive.copy(orig.emissive || new THREE.Color(0)).lerp(new THREE.Color(0x112244), t);
+      mat.emissiveIntensity = THREE.MathUtils.lerp(orig.emissiveIntensity, 0.3, t);
+    }
+    
+    mat.needsUpdate = true;
+  });
+  
+  // Interior visibility with fade-in
+  interiorGroup.visible = t > 0.01;
+  interiorGroup.traverse(child => {
+    if (child.isMesh && child.material) {
+      child.material.opacity = child.material.userData?.baseOpacity !== undefined
+        ? child.material.userData.baseOpacity * t
+        : t;
+    }
+    if (child.isLineSegments && child.material) {
+      child.material.opacity = (child.material.userData?.baseOpacity || 0.5) * t;
+    }
+  });
+  
+  // Exterior edges
+  exteriorEdges.visible = t > 0.05;
+  exteriorEdges.traverse(child => {
+    if (child.material) child.material.opacity = 0.35 * t;
+  });
+  
+  // Dim ambient + dir lights, boost fill for holographic
+  ambient.intensity = THREE.MathUtils.lerp(0.5, 0.15, t);
+  dirLight.intensity = THREE.MathUtils.lerp(1.8, 0.3, t);
+  fillLight.intensity = THREE.MathUtils.lerp(0.4, 0.8, t);
+  rimLight.intensity = THREE.MathUtils.lerp(0.3, 0.1, t);
+  rimLight.color.lerp(new THREE.Color(0x4488ff), t * 0.01); // subtle each frame
+  
+  // Grid glow in x-ray
+  grid.material.opacity = THREE.MathUtils.lerp(1.0, 0.3, t);
+}
+
+// Store base opacities
+interiorGroup.traverse(child => {
+  if (child.isMesh && child.material) {
+    child.material.userData = child.material.userData || {};
+    child.material.userData.baseOpacity = child.material.opacity;
+  }
+  if (child.isLineSegments && child.material) {
+    child.material.userData = child.material.userData || {};
+    child.material.userData.baseOpacity = child.material.opacity;
+  }
+});
+
+// ── Controls ─────────────────────────────────────────────
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.target.set(0, 150, 0);
+controls.minDistance = 50;
+controls.maxDistance = 600;
+controls.maxPolarAngle = Math.PI / 2 + 0.1;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 0.4;
+controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+
+let idleTimer;
+function onInteract() {
+  controls.autoRotate = false;
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => { controls.autoRotate = true; }, 3000);
+}
+renderer.domElement.addEventListener('pointerdown', onInteract);
+renderer.domElement.addEventListener('wheel', onInteract);
+
+// ── Resize ───────────────────────────────────────────────
+window.addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// ── Animation ────────────────────────────────────────────
+const clock = new THREE.Clock();
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const elapsed = clock.elapsedTime;
+  
+  controls.update();
+  updateXrayTransition(dt);
+  
+  // Pulse animation for steel frame in x-ray mode
+  if (xrayTransition > 0.01) {
+    const pulse = 0.7 + 0.3 * Math.sin(elapsed * 1.8);
+    steelFrameMat.opacity = 0.9 * pulse * xrayTransition;
+    
+    const elevPulse = 0.7 + 0.3 * Math.sin(elapsed * 2.2 + 1.0);
+    elevatorMat.opacity = 0.6 * elevPulse * xrayTransition;
+    
+    const stairPulse = 0.8 + 0.2 * Math.sin(elapsed * 1.5 + 2.0);
+    stairwellMat.opacity = 0.5 * stairPulse * xrayTransition;
+    
+    // Subtle core breathing
+    coreMat.opacity = (0.2 + 0.08 * Math.sin(elapsed * 1.0)) * xrayTransition;
+  }
+  
+  renderer.render(scene, camera);
+}
+animate();
+
+// ── Hide loader ──────────────────────────────────────────
+setTimeout(() => document.getElementById('loader').classList.add('hidden'), 800);
+</script>
+</body>
+</html>
